@@ -3,12 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Token Radar: pre-token protocols ranked by implied value, with a per-protocol farm plan. Works offline; all data is in data.js.">
 <title>Token Radar: pre-token protocols ranked by implied value</title>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
 <a class="skip" href="#board">Skip to the board</a>
-<main id="board" tabindex="-1" aria-busy="true"></main>
+<main id="board" tabindex="-1" aria-busy="true" aria-live="polite"></main>
+<noscript><p style="padding:20px">Token Radar needs JavaScript to render the board. The ranked board itself is in board.json, next to this page.</p></noscript>
 <script src="../data.js"></script>
 <script src="app.js"></script>
 </body>

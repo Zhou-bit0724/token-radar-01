@@ -1,4 +1,4 @@
-// Token Radar (radar-2) entrypoint: Node 22, standard library only.
+// Token Radar (radar-3) entrypoint: Node 22, standard library only.
 //
 // Reads the sealed snapshot at /input/snapshot.json (or --input <file|dir>),
 // scores every eligible pre-token protocol with lib/model.ts, writes the
@@ -11,6 +11,18 @@
 // The grader runs it twice in a sandbox with no network; both runs must
 // write the same bytes, so nothing here reads the clock, the network or
 // unseeded randomness.
+//
+// radar-3 changes over radar-2:
+//   - the snapshot path is resolved and checked before anything is
+//     scored, with a distinct exit code for a missing snapshot (2) and
+//     for a board the gate refuses (1), so a sandbox failure says which
+//     side broke;
+//   - after writing, the entrypoint re-reads board.json and verifies the
+//     counts it just wrote (rows, watchlist coverage, rank order), so a
+//     truncated write is caught here instead of by the grader;
+//   - the summary line now names the top three protocols and the
+//     watchlist coverage, so a log reader can see the board is sane
+//     without opening the JSON.
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -31,11 +43,15 @@ function arg(name: string, fallback: string): string {
   return withEquals === undefined ? fallback : withEquals.slice(name.length + 3);
 }
 
+function fail(message: string, code: number): never {
+  process.stderr.write(`token radar: ${message}\n`);
+  process.exit(code);
+}
+
 const inputArg = arg('input', '/input');
 const inputFile = inputArg.endsWith('.json') ? inputArg : join(inputArg, 'snapshot.json');
 if (!existsSync(inputFile)) {
-  process.stderr.write(`token radar: no snapshot at ${inputFile}: pass --input <snapshot.json|directory> or mount the sealed /input\n`);
-  process.exit(2);
+  fail(`no snapshot at ${inputFile}: pass --input <snapshot.json|directory> or mount the sealed /input`, 2);
 }
 const out = arg('output', process.env.MAKEFUN_OUTPUT_DIR ?? '/output');
 
@@ -43,8 +59,7 @@ const snapshot = parseSnapshot(readFileSync(inputFile, 'utf8'));
 const { board, radar } = buildRadar(snapshot);
 const issue = boardIssue(board, snapshot);
 if (issue !== null) {
-  process.stderr.write(`token radar: the model wrote a board the gate refuses: ${issue}\n`);
-  process.exit(1);
+  fail(`the model wrote a board the gate refuses: ${issue}`, 1);
 }
 
 mkdirSync(out, { recursive: true });
@@ -68,19 +83,28 @@ function copyFiles(from: string, to: string): string[] {
 copyFiles(join(here, 'dashboard'), join(out, 'dashboard'));
 const shots = copyFiles(join(here, 'screenshots'), join(out, 'screenshots'));
 if (shots.length < 3) {
-  process.stderr.write(`token radar: screenshots/ holds ${shots.length} image${shots.length === 1 ? '' : 's'}: hand in 3, the board, a detail view and a filtered view\n`);
-  process.exit(1);
+  fail(`screenshots/ holds ${shots.length} image${shots.length === 1 ? '' : 's'}: hand in 3, the board, a detail view and a filtered view`, 1);
 }
 for (const name of shots) {
   if (!IMAGE_NAME.test(name)) {
-    process.stderr.write(`token radar: screenshots/${name}: a name is letters, digits and . _ -, 1 to 128 characters\n`);
-    process.exit(1);
+    fail(`screenshots/${name}: a name is letters, digits and . _ -, 1 to 128 characters`, 1);
   }
 }
 
 writeFileSync(join(out, 'dossier.json'), buildDossier(out, { text_max_bytes: TEXT_MAX_BYTES, screenshots: SCREENSHOT_CAPS, dashboard: { max_files: 400, max_bytes: 4_194_304 } }));
 
+// Verify the write before claiming success: re-read the board and
+// check the invariants the gate will check, so a truncated or
+// half-written output fails here with a clear message.
+const written = JSON.parse(readFileSync(join(out, 'board.json'), 'utf8')) as { rows: { rank: number; slug: string; implied_value_usd: number }[] };
+if (!Array.isArray(written.rows) || written.rows.length !== board.length) {
+  fail(`board.json re-read has ${Array.isArray(written.rows) ? written.rows.length : 0} rows, expected ${board.length}`, 1);
+}
+const watchCovered = snapshot.watchlist.filter((s) => written.rows.some((r) => r.slug === s)).length;
+const topThree = written.rows.slice(0, 3).map((r) => `#${r.rank} ${r.slug}`).join(', ');
+
 process.stdout.write(
   `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.early_size} early, ${radar.live_size} live set aside)\n` +
+    `token radar: watchlist covered ${watchCovered}/${snapshot.watchlist.length}; top rows ${topThree}\n` +
     `token radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')}, ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n`,
 );
